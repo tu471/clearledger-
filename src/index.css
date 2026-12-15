@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-editorial: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #020404;
+    color: #F8FAFC;
+    color-scheme: dark;
+  }
+
+  .font-editorial {
+    font-family: var(--font-editorial);
+  }
+
+  input[type="range"].clearledger-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border-radius: 9999px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"].clearledger-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 38% 35%, #FFFDF5 0%, #FDE68A 44%, #C98D32 100%);
+    border: 1.5px solid rgba(255, 251, 235, 0.95);
+    box-shadow:
+      0 0 18px rgba(245, 196, 81, 0.95),
+      0 0 6px rgba(255, 255, 255, 0.95);
+    cursor: pointer;
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  input[type="range"].clearledger-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.1);
+  }
+
+  input[type="range"].clearledger-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 38% 35%, #FFFDF5 0%, #FDE68A 44%, #C98D32 100%);
+    border: 1.5px solid rgba(255, 251, 235, 0.95);
+    box-shadow:
+      0 0 18px rgba(245, 196, 81, 0.95),
+      0 0 6px rgba(255, 255, 255, 0.95);
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Transparent Luxury Glass Cards letting image_85a9b4c4.png shine cleanly through */
+.silk-glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(6, 9, 9, 0.42) 0%,
+    rgba(6, 14, 11, 0.30) 52%,
+    rgba(16, 13, 8, 0.38) 100%
+  );
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(235, 195, 105, 0.46);
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.85),
+    0 0 28px rgba(229, 184, 91, 0.14),
+    inset 0 1px 0 rgba(254, 243, 199, 0.35),
+    inset 0 -1px 0 rgba(167, 243, 208, 0.18);
+}
+
+.silk-glass-bar {
+  background: linear-gradient(
+    112deg,
+    rgba(6, 10, 9, 0.38) 0%,
+    rgba(8, 16, 13, 0.28) 50%,
+    rgba(14, 12, 8, 0.38) 100%
+  );
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(235, 195, 105, 0.46);
+  box-shadow:
+    0 20px 44px -12px rgba(0, 0, 0, 0.82),
+    0 0 24px rgba(16, 185, 129, 0.12),
+    inset 0 1px 0 rgba(254, 243, 199, 0.36),
+    inset 0 -1px 0 rgba(110, 231, 183, 0.18);
+}
+
+.silk-glass-emerald {
+  background: linear-gradient(
+    108deg,
+    rgba(6, 10, 10, 0.44) 0%,
+    rgba(7, 22, 17, 0.36) 55%,
+    rgba(14, 58, 42, 0.42) 100%
+  );
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(110, 231, 183, 0.44);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.86),
+    0 0 30px rgba(16, 185, 129, 0.18),
+    inset 0 1px 0 rgba(209, 250, 229, 0.35),
+    inset 0 -1px 0 rgba(16, 185, 129, 0.24);
+}
+
+.silk-glass-input {
+  background: linear-gradient(
+    135deg,
+    rgba(4, 7, 7, 0.52) 0%,
+    rgba(9, 15, 13, 0.40) 100%
+  );
+  border: 1px solid rgba(235, 195, 105, 0.30);
+  color: #F8FAFC;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.silk-glass-input::placeholder {
+  color: rgba(203, 213, 225, 0.68);
+}
+
+.silk-glass-input:focus {
+  outline: none;
+  border-color: rgba(245, 196, 81, 0.78);
+  box-shadow: 0 0 0 3px rgba(245, 196, 81, 0.16);
+}
+
+.silk-gold-text {
+  background: linear-gradient(180deg, #FFF8DE 0%, #F3CE72 52%, #C99137 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 12px rgba(245, 196, 81, 0.34));
+}
+
+.silk-emerald-text {
+  color: #5EE6AF;
+  text-shadow:
+    0 0 24px rgba(16, 185, 129, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.glass-text {
+  color: #F8FAFC;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.glass-text-muted {
+  color: rgba(209, 213, 219, 0.8);
+}
+
+.glass-text-gold {
+  color: #FDE047;
+  text-shadow: 0 0 14px rgba(234, 179, 8, 0.35);
+}
+
+.glass-text-aqua {
+  color: rgba(167, 243, 208, 0.9);
+}
+
+.glass-text-emerald {
+  color: #5EE6AF;
+  text-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
+}
+
+.glass-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(229, 184, 91, 0.28) 25%,
+    rgba(110, 231, 183, 0.28) 55%,
+    rgba(229, 184, 91, 0.22) 85%,
+    transparent 100%
+  );
+}
+
+/* Bright specular rim highlight flares */
+.rim-glint-top {
+  background: radial-gradient(ellipse at center, rgba(255, 252, 230, 1) 0%, rgba(253, 224, 71, 0.65) 36%, transparent 72%);
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .a4-invoice-sheet {
+    width: 100% !important;
+    min-height: auto !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}

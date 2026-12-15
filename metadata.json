@@ -1,0 +1,6 @@
+{
+  "name": "ClearLedger",
+  "description": "1099 Tax & Safe-to-Spend Calculator and Instant Freelance Invoice Generator for US independent contractors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
