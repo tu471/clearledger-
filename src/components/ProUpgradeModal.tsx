@@ -8,17 +8,23 @@ import {
   Image as ImageIcon,
   KeyRound,
   Lock,
+  Mail,
   Palette,
   Shield,
+  Sparkles,
   X,
 } from 'lucide-react';
+import { MAX_FREE_PRO_PDFS } from '../types/invoice';
 import { ProMembershipGlassCard } from './GoldVaultCard';
 
 interface ProUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onEnableProPreview: () => void;
+  onUnlockTrialPro: (email: string) => void;
+  onUnlockUnlimitedPro: () => void;
   isProEnabled: boolean;
+  proMode: 'trial' | 'unlimited';
+  proDownloadsUsed: number;
   freelancerName: string;
   freelancerEmail?: string;
 }
@@ -30,31 +36,55 @@ const VALID_DEMO_KEYS = new Set(['PRO2026', 'CLEARLEDGER2026']);
 export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   isOpen,
   onClose,
-  onEnableProPreview,
+  onUnlockTrialPro,
+  onUnlockUnlimitedPro,
   isProEnabled,
+  proMode,
+  proDownloadsUsed,
   freelancerName,
   freelancerEmail = '',
 }) => {
   const [step, setStep] = useState<ModalStep>('overview');
   const [licenseKey, setLicenseKey] = useState('');
+  const [trialEmail, setTrialEmail] = useState(freelancerEmail);
   const [billingEmail, setBillingEmail] = useState(freelancerEmail);
   const [activationError, setActivationError] = useState<string | null>(null);
-  const [activationSource, setActivationSource] = useState<'license' | 'checkout'>('license');
+  const [trialError, setTrialError] = useState<string | null>(null);
+  const [activationSource, setActivationSource] = useState<'license' | 'checkout' | 'trial'>('license');
+
+  const remainingTrialPdfs = Math.max(0, MAX_FREE_PRO_PDFS - proDownloadsUsed);
+  const trialExhausted = proDownloadsUsed >= MAX_FREE_PRO_PDFS && proMode !== 'unlimited';
 
   useEffect(() => {
     if (isOpen) {
       setStep('overview');
       setActivationError(null);
+      setTrialError(null);
+      setTrialEmail((prev) => prev || freelancerEmail);
       setBillingEmail((prev) => prev || freelancerEmail);
     }
   }, [isOpen, freelancerEmail]);
 
   if (!isOpen) return null;
 
-  const activatePro = (source: 'license' | 'checkout') => {
+  const activateUnlimited = (source: 'license' | 'checkout') => {
     setActivationError(null);
     setActivationSource(source);
-    onEnableProPreview();
+    onUnlockUnlimitedPro();
+    setStep('activated');
+  };
+
+  const handleTrialUnlockSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (trialExhausted) return;
+    const cleaned = trialEmail.trim();
+    if (!cleaned || !cleaned.includes('@')) {
+      setTrialError('Enter a valid email address to unlock your 2 free Pro PDFs.');
+      return;
+    }
+    setTrialError(null);
+    setActivationSource('trial');
+    onUnlockTrialPro(cleaned);
     setStep('activated');
   };
 
@@ -66,7 +96,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
       return;
     }
     if (VALID_DEMO_KEYS.has(normalized) || /^CL-PRO-[A-Z0-9]{4,}$/.test(normalized)) {
-      activatePro('license');
+      activateUnlimited('license');
     } else {
       setActivationError('License key not recognized. Evaluators can test with PRO2026.');
     }
@@ -78,13 +108,13 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
       setActivationError('Please enter a valid billing email to continue.');
       return;
     }
-    activatePro('checkout');
+    activateUnlimited('checkout');
   };
 
   const handleApplyDemoKey = () => {
     setLicenseKey('PRO2026');
     setActivationError(null);
-    activatePro('license');
+    activateUnlimited('license');
   };
 
   return (
@@ -111,7 +141,9 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                 ? 'White-Label Your Client Invoices'
                 : step === 'checkout'
                   ? 'Upgrade & Activate Pro'
-                  : 'ClearLedger Pro Activated'}
+                  : activationSource === 'trial'
+                    ? 'Early-Bird Pro Preview Unlocked'
+                    : 'ClearLedger Pro Activated'}
             </h3>
           </div>
           <button
@@ -126,6 +158,12 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
 
         {step === 'overview' && (
           <>
+            {trialExhausted && (
+              <div className="px-4 py-3 rounded-xl bg-amber-950/75 border border-amber-400/55 text-xs text-amber-100 leading-relaxed font-medium">
+                You&apos;ve used your 2 free Pro PDFs! Upgrade to ClearLedger Pro ($9/mo) for unlimited white-label invoices.
+              </div>
+            )}
+
             <ProMembershipGlassCard freelancerName={freelancerName} />
 
             <p className="text-sm glass-text-muted leading-relaxed">
@@ -164,12 +202,12 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col gap-2.5 pt-1">
-              {isProEnabled ? (
+            <div className="flex flex-col gap-3 pt-1">
+              {isProEnabled && proMode === 'unlimited' ? (
                 <button
                   type="button"
                   onClick={() => {
-                    onEnableProPreview();
+                    onUnlockUnlimitedPro();
                     onClose();
                   }}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold rounded-xl transition-all cursor-pointer"
@@ -185,6 +223,69 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                 >
                   <span>Upgrade to Pro — $9/mo →</span>
                 </button>
+              )}
+
+              {/* Early-Bird Free 2-PDF Preview via Email */}
+              {!trialExhausted && !(isProEnabled && proMode === 'unlimited') && (
+                isProEnabled && proMode === 'trial' ? (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-emerald-950/55 border border-emerald-400/35 flex items-center justify-between gap-2 text-xs text-emerald-100">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Sparkles className="w-3.5 h-3.5 text-[#5EE6AF]" aria-hidden="true" />
+                      <span>
+                        Free Trial: {remainingTrialPdfs} of {MAX_FREE_PRO_PDFS} Pro PDFs left
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="text-[#6EE7B7] font-semibold underline underline-offset-2 cursor-pointer"
+                    >
+                      Use Now
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleTrialUnlockSubmit}
+                    className="p-3.5 rounded-xl bg-white/[0.03] border border-emerald-400/25 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="early-bird-trial-email"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6EE7B7]"
+                      >
+                        <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Early-Bird Pro Preview</span>
+                      </label>
+                      <span className="text-[11px] font-medium text-emerald-200/80">
+                        {remainingTrialPdfs} of {MAX_FREE_PRO_PDFS} Pro PDFs free
+                      </span>
+                    </div>
+
+                    {trialError && (
+                      <p className="text-[11px] text-amber-300">{trialError}</p>
+                    )}
+
+                    <div className="flex gap-2">
+                      <input
+                        id="early-bird-trial-email"
+                        type="email"
+                        value={trialEmail}
+                        onChange={(e) => {
+                          setTrialEmail(e.target.value);
+                          if (trialError) setTrialError(null);
+                        }}
+                        placeholder="Enter email for 2 free Pro PDFs"
+                        className="silk-glass-input flex-1 px-3 py-1.5 rounded-lg text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 bg-emerald-600/80 hover:bg-emerald-600 border border-emerald-400/40 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Try 2 PDFs Free
+                      </button>
+                    </div>
+                  </form>
+                )
               )}
 
               <button
@@ -216,7 +317,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               <div>
                 <div className="text-xs font-semibold text-white">ClearLedger Pro Plan</div>
                 <div className="text-[11px] text-slate-300/80">
-                  White-label PDFs · Custom logo · Cancel anytime
+                  Unlimited white-label PDFs · Custom logo · Cancel anytime
                 </div>
               </div>
               <div className="text-right shrink-0">
@@ -294,7 +395,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                   <Lock className="w-3.5 h-3.5 text-[#5EE6AF]" aria-hidden="true" />
                   <span>Monthly Checkout ($9/mo)</span>
                 </span>
-                <span className="text-[10px] text-slate-400">Instant Activation</span>
+                <span className="text-[10px] text-slate-400">Unlimited Pro PDFs</span>
               </div>
 
               <div>
@@ -331,12 +432,16 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               <CheckCircle2 className="w-5 h-5 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
               <div className="space-y-1">
                 <div className="text-sm font-semibold text-white">
-                  {activationSource === 'license'
-                    ? 'License Key PRO2026 Verified'
-                    : 'ClearLedger Pro Unlocked'}
+                  {activationSource === 'trial'
+                    ? `Free Trial: ${remainingTrialPdfs} of ${MAX_FREE_PRO_PDFS} Pro PDFs left`
+                    : activationSource === 'license'
+                      ? 'License Key PRO2026 Verified'
+                      : 'ClearLedger Pro Unlocked'}
                 </div>
                 <p className="text-xs text-emerald-100/80 leading-relaxed">
-                  Custom brand logos, studio accent palettes, and watermark-free PDF exports are now enabled in Invoice Studio.
+                  {activationSource === 'trial'
+                    ? 'Your Early-Bird Pro Preview is unlocked. Customize your logo, accent color, and export up to 2 watermark-free Pro PDFs.'
+                    : 'Unlimited custom brand logos, studio accent palettes, and watermark-free PDF exports are now enabled in Invoice Studio.'}
                 </p>
               </div>
             </div>
@@ -357,4 +462,5 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
     </div>
   );
 };
+
 

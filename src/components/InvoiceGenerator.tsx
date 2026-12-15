@@ -18,6 +18,7 @@ import {
   formatReadableDate,
   formatUsNumericDate,
   InvoiceData,
+  MAX_FREE_PRO_PDFS,
   parseUsDateToIso,
   PaymentTerms,
   PRO_ACCENT_COLORS,
@@ -130,6 +131,8 @@ interface InvoiceGeneratorProps {
   syncNotice?: string | null;
   onDismissSyncNotice?: () => void;
   onItemsEdited?: () => void;
+  proDownloadsUsed: number;
+  onProPdfDownloaded: () => boolean;
 }
 
 export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
@@ -141,11 +144,16 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   syncNotice,
   onDismissSyncNotice,
   onItemsEdited,
+  proDownloadsUsed,
+  onProPdfDownloaded,
 }) => {
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [pdfToast, setPdfToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const remainingTrialPdfs = Math.max(0, MAX_FREE_PRO_PDFS - proDownloadsUsed);
+  const trialExhausted = proDownloadsUsed >= MAX_FREE_PRO_PDFS && proState.mode !== 'unlimited';
 
   const subtotal = useMemo(
     () =>
@@ -231,6 +239,10 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (trialExhausted) {
+      onOpenProModal();
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -251,8 +263,12 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     if (isGeneratingPdf) return;
     setIsGeneratingPdf(true);
     setPdfToast(null);
+    const usedProTrial = proState.enabled && proState.mode === 'trial';
     try {
       const filename = await downloadInvoicePdf('invoice-a4-preview', invoice);
+      if (usedProTrial) {
+        onProPdfDownloaded();
+      }
       setPdfToast(`PDF Downloaded! (${filename})`);
       window.setTimeout(() => setPdfToast(null), 3500);
     } finally {
@@ -651,8 +667,8 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         {/* Pro Customization Toggle */}
         <div className="pt-4 border-t border-white/[0.1] space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onOpenProModal}
@@ -666,8 +682,19 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-[#FBBF24] bg-amber-500/[0.12] border border-amber-400/35 rounded-md hover:bg-amber-500/[0.2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Crown className="w-3 h-3" aria-hidden="true" />
-                  <span>{proState.enabled ? 'PRO ACTIVE' : 'PRO · $9/mo'}</span>
+                  <span>
+                    {proState.enabled
+                      ? proState.mode === 'trial'
+                        ? 'PRO TRIAL'
+                        : 'PRO ACTIVE'
+                      : 'PRO · $9/mo'}
+                  </span>
                 </button>
+                {proState.enabled && proState.mode === 'trial' && (
+                  <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium text-[#6EE7B7] bg-emerald-500/[0.12] border border-emerald-400/35 rounded-md whitespace-nowrap">
+                    Free Trial: {remainingTrialPdfs} of {MAX_FREE_PRO_PDFS} Pro PDFs left
+                  </span>
+                )}
               </div>
               <p className="text-xs glass-text-muted">
                 Custom logo, brand accent color &amp; watermark removal
@@ -697,6 +724,21 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               />
             </button>
           </div>
+
+          {trialExhausted && !proState.enabled && (
+            <div className="p-3.5 rounded-xl bg-amber-950/65 border border-amber-400/50 space-y-2.5">
+              <p className="text-xs text-amber-100 leading-relaxed font-medium">
+                You&apos;ve used your 2 free Pro PDFs! Upgrade to ClearLedger Pro ($9/mo) for unlimited white-label invoices.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenProModal}
+                className="w-full px-3.5 py-2 bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Upgrade to Pro — $9/mo →
+              </button>
+            </div>
+          )}
 
           {proState.enabled && (
             <div className="p-4 bg-gradient-to-br from-amber-500/[0.12] to-emerald-500/[0.06] border border-amber-400/35 rounded-xl space-y-4 backdrop-blur-md">
@@ -778,11 +820,18 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       <section className="xl:col-span-7 space-y-5">
         {/* Action Bar (Hidden when printing) */}
         <div className="flex flex-wrap items-center justify-between gap-3 silk-glass-bar rounded-2xl px-5 py-3.5 no-print">
-          <div className="text-xs glass-text-muted">
-            Live A4 Paper Preview <span aria-hidden="true">·</span>{' '}
-            <span className="font-mono font-semibold glass-text tabular-nums">
-              {formatUSD(subtotal, true)} Total
+          <div className="flex flex-wrap items-center gap-2.5 text-xs glass-text-muted">
+            <span>
+              Live A4 Paper Preview <span aria-hidden="true">·</span>{' '}
+              <span className="font-mono font-semibold glass-text tabular-nums">
+                {formatUSD(subtotal, true)} Total
+              </span>
             </span>
+            {proState.enabled && proState.mode === 'trial' && (
+              <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold text-[#6EE7B7] bg-emerald-500/[0.12] border border-emerald-400/35 rounded-md whitespace-nowrap">
+                Free Trial: {remainingTrialPdfs} of {MAX_FREE_PRO_PDFS} Pro PDFs left
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">

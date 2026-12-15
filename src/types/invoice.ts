@@ -7,8 +7,11 @@ export interface InvoiceLineItem {
   rate: number;
 }
 
+export const MAX_FREE_PRO_PDFS = 2;
+
 export interface ProCustomizationState {
   enabled: boolean;
+  mode: 'trial' | 'unlimited';
   showLogoPlaceholder: boolean;
   customLogoUrl: string | null;
   accentColor: string;

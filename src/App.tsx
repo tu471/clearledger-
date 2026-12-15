@@ -16,12 +16,14 @@ import { parseSmartFillInput } from './utils/smartFillParser';
 import {
   getDefaultInvoiceData,
   InvoiceData,
+  MAX_FREE_PRO_PDFS,
   ProCustomizationState,
 } from './types/invoice';
 
 type WorkspaceTab = 'calculator' | 'invoice';
 
 const STORAGE_KEY = 'clearledger_workspace_v2';
+const PRO_DOWNLOADS_KEY = 'proDownloadsUsed';
 const QUICK_FILL_EXAMPLE =
   'Brand Identity & Webflow Site for Studio Nova, $14,500 in New York';
 
@@ -67,10 +69,20 @@ export default function App() {
   const [invoice, setInvoice] = useState<InvoiceData>(() => getDefaultInvoiceData());
   const [proState, setProState] = useState<ProCustomizationState>({
     enabled: false,
+    mode: 'trial',
     showLogoPlaceholder: true,
     customLogoUrl: null,
     accentColor: '#065F46',
     removeWatermark: true,
+  });
+  const [proDownloadsUsed, setProDownloadsUsed] = useState<number>(() => {
+    try {
+      const stored = window.localStorage.getItem(PRO_DOWNLOADS_KEY);
+      const parsed = stored !== null ? parseInt(stored, 10) : 0;
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    } catch {
+      return 0;
+    }
   });
   const [isProModalOpen, setIsProModalOpen] = useState(false);
 
@@ -82,6 +94,16 @@ export default function App() {
   // Hydrate saved draft from localStorage on mount
   useEffect(() => {
     try {
+      const storedDownloads = window.localStorage.getItem(PRO_DOWNLOADS_KEY);
+      const parsedDownloads =
+        storedDownloads !== null && Number.isFinite(parseInt(storedDownloads, 10))
+          ? Math.max(0, parseInt(storedDownloads, 10))
+          : 0;
+      if (storedDownloads === null) {
+        window.localStorage.setItem(PRO_DOWNLOADS_KEY, '0');
+      }
+      setProDownloadsUsed(parsedDownloads);
+
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
@@ -107,7 +129,15 @@ export default function App() {
         setInvoice(parsed.invoice);
       }
       if (parsed.proState && typeof parsed.proState.enabled === 'boolean') {
-        setProState((prev) => ({ ...prev, ...parsed.proState }));
+        const mode: 'trial' | 'unlimited' =
+          parsed.proState.mode === 'unlimited' ? 'unlimited' : 'trial';
+        const shouldLockTrial = mode === 'trial' && parsedDownloads >= MAX_FREE_PRO_PDFS;
+        setProState((prev) => ({
+          ...prev,
+          ...parsed.proState,
+          mode,
+          enabled: shouldLockTrial ? false : parsed.proState.enabled,
+        }));
       }
     } catch {
       // Ignore malformed localStorage data
@@ -117,6 +147,7 @@ export default function App() {
   // Persist user edits locally
   useEffect(() => {
     try {
+      window.localStorage.setItem(PRO_DOWNLOADS_KEY, String(proDownloadsUsed));
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
@@ -131,7 +162,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [annualGross, annualExpenses, stateCode, filingStatus, invoice, proState]);
+  }, [annualGross, annualExpenses, stateCode, filingStatus, invoice, proState, proDownloadsUsed]);
 
   const handleSmartAutoFill = (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,6 +249,48 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleProPdfDownloaded = (): boolean => {
+    const nextUsed = proDownloadsUsed + 1;
+    setProDownloadsUsed(nextUsed);
+    try {
+      window.localStorage.setItem(PRO_DOWNLOADS_KEY, String(nextUsed));
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (nextUsed >= MAX_FREE_PRO_PDFS && proState.mode !== 'unlimited') {
+      setProState((prev) => ({ ...prev, enabled: false }));
+      return true;
+    }
+    return false;
+  };
+
+  const handleUnlockTrialPro = (email: string) => {
+    if (proDownloadsUsed >= MAX_FREE_PRO_PDFS) return;
+    setInvoice((prev) => ({
+      ...prev,
+      freelancerEmail: prev.freelancerEmail || email,
+    }));
+    setProState((prev) => ({
+      ...prev,
+      enabled: true,
+      mode: 'trial',
+      showLogoPlaceholder: true,
+      removeWatermark: true,
+    }));
+    setActiveTab('invoice');
+  };
+
+  const handleUnlockUnlimitedPro = () => {
+    setProState((prev) => ({
+      ...prev,
+      enabled: true,
+      mode: 'unlimited',
+      showLogoPlaceholder: true,
+      removeWatermark: true,
+    }));
+    setActiveTab('invoice');
+  };
+
   const handleResetSampleData = () => {
     setAnnualGross(85000);
     setAnnualExpenses(8500);
@@ -228,8 +301,10 @@ export default function App() {
     setSmartFeedback(null);
     setInvoiceSyncNotice(null);
     setInvoiceEditedManually(false);
+    setProDownloadsUsed(0);
     setProState({
       enabled: false,
+      mode: 'trial',
       showLogoPlaceholder: true,
       customLogoUrl: null,
       accentColor: '#065F46',
@@ -237,6 +312,7 @@ export default function App() {
     });
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.setItem(PRO_DOWNLOADS_KEY, '0');
     } catch {
       // Ignore
     }
@@ -513,6 +589,8 @@ export default function App() {
             syncNotice={invoiceSyncNotice}
             onDismissSyncNotice={() => setInvoiceSyncNotice(null)}
             onItemsEdited={() => setInvoiceEditedManually(true)}
+            proDownloadsUsed={proDownloadsUsed}
+            onProPdfDownloaded={handleProPdfDownloaded}
           />
         )}
       </main>
@@ -548,17 +626,12 @@ export default function App() {
         isOpen={isProModalOpen}
         onClose={() => setIsProModalOpen(false)}
         isProEnabled={proState.enabled}
+        proMode={proState.mode}
+        proDownloadsUsed={proDownloadsUsed}
         freelancerName={invoice.freelancerName}
         freelancerEmail={invoice.freelancerEmail}
-        onEnableProPreview={() => {
-          setProState((prev) => ({
-            ...prev,
-            enabled: true,
-            showLogoPlaceholder: true,
-            removeWatermark: true,
-          }));
-          setActiveTab('invoice');
-        }}
+        onUnlockTrialPro={handleUnlockTrialPro}
+        onUnlockUnlimitedPro={handleUnlockUnlimitedPro}
       />
     </div>
   );
