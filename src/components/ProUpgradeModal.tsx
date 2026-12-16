@@ -6,8 +6,7 @@ import {
   CheckCircle2,
   Crown,
   Image as ImageIcon,
-  KeyRound,
-  Lock,
+  Loader2,
   Mail,
   Palette,
   Shield,
@@ -29,9 +28,15 @@ interface ProUpgradeModalProps {
   freelancerEmail?: string;
 }
 
-type ModalStep = 'overview' | 'checkout' | 'activated';
+type ModalStep =
+  | 'overview'
+  | 'waitlist'
+  | 'waitlist_confirmed'
+  | 'trial_activated'
+  | 'vip_activated';
 
-const VALID_DEMO_KEYS = new Set(['PRO2026', 'CLEARLEDGER2026']);
+const WAITLIST_STORAGE_KEY = 'clearledger_pro_waitlist';
+const OWNER_VIP_CODE = 'TULSI2026';
 
 export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   isOpen,
@@ -45,12 +50,14 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   freelancerEmail = '',
 }) => {
   const [step, setStep] = useState<ModalStep>('overview');
-  const [licenseKey, setLicenseKey] = useState('');
   const [trialEmail, setTrialEmail] = useState(freelancerEmail);
-  const [billingEmail, setBillingEmail] = useState(freelancerEmail);
-  const [activationError, setActivationError] = useState<string | null>(null);
+  const [waitlistEmail, setWaitlistEmail] = useState(freelancerEmail);
+  const [waitlistError, setWaitlistError] = useState<string | null>(null);
   const [trialError, setTrialError] = useState<string | null>(null);
-  const [activationSource, setActivationSource] = useState<'license' | 'checkout' | 'trial'>('license');
+  const [isSubmittingWaitlist, setIsSubmittingWaitlist] = useState(false);
+  const [showVipInput, setShowVipInput] = useState(false);
+  const [vipKey, setVipKey] = useState('');
+  const [vipError, setVipError] = useState<string | null>(null);
 
   const remainingTrialPdfs = Math.max(0, MAX_FREE_PRO_PDFS - proDownloadsUsed);
   const trialExhausted = proDownloadsUsed >= MAX_FREE_PRO_PDFS && proMode !== 'unlimited';
@@ -58,21 +65,18 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setStep('overview');
-      setActivationError(null);
+      setWaitlistError(null);
       setTrialError(null);
+      setIsSubmittingWaitlist(false);
+      setShowVipInput(false);
+      setVipKey('');
+      setVipError(null);
       setTrialEmail((prev) => prev || freelancerEmail);
-      setBillingEmail((prev) => prev || freelancerEmail);
+      setWaitlistEmail((prev) => prev || freelancerEmail);
     }
   }, [isOpen, freelancerEmail]);
 
   if (!isOpen) return null;
-
-  const activateUnlimited = (source: 'license' | 'checkout') => {
-    setActivationError(null);
-    setActivationSource(source);
-    onUnlockUnlimitedPro();
-    setStep('activated');
-  };
 
   const handleTrialUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,38 +87,72 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
       return;
     }
     setTrialError(null);
-    setActivationSource('trial');
     onUnlockTrialPro(cleaned);
-    setStep('activated');
+    setStep('trial_activated');
   };
 
-  const handleLicenseSubmit = (e: React.FormEvent) => {
+  const handleWaitlistSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalized = licenseKey.trim().toUpperCase();
-    if (!normalized) {
-      setActivationError('Enter your license key or use the demo key PRO2026 below.');
+    const cleaned = waitlistEmail.trim();
+    if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      setWaitlistError('Please enter a valid email address to receive your private Pro checkout link.');
       return;
     }
-    if (VALID_DEMO_KEYS.has(normalized) || /^CL-PRO-[A-Z0-9]{4,}$/.test(normalized)) {
-      activateUnlimited('license');
+
+    setWaitlistError(null);
+    setIsSubmittingWaitlist(true);
+
+    try {
+      const response = await fetch('https://api.web3forms.com/submit', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          access_key: 'cfd9b6a8-9b68-4927-80c4-0ef062085d96',
+          subject: 'New ClearLedger Pro Early-Bird Lead!',
+          email: cleaned,
+        }),
+      });
+
+      const result = (await response.json()) as { success?: boolean; message?: string };
+      if (!response.ok || !result.success) {
+        setWaitlistError(
+          result.message || 'Could not submit your email right now. Please try again.'
+        );
+        return;
+      }
+
+      try {
+        const existingRaw = window.localStorage.getItem(WAITLIST_STORAGE_KEY);
+        const existingList: string[] = existingRaw ? JSON.parse(existingRaw) : [];
+        if (!existingList.includes(cleaned.toLowerCase())) {
+          existingList.push(cleaned.toLowerCase());
+          window.localStorage.setItem(WAITLIST_STORAGE_KEY, JSON.stringify(existingList));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      setStep('waitlist_confirmed');
+    } catch {
+      setWaitlistError('Network error while submitting. Please check your connection and try again.');
+    } finally {
+      setIsSubmittingWaitlist(false);
+    }
+  };
+
+  const handleVipSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = vipKey.trim().toUpperCase();
+    if (normalized === OWNER_VIP_CODE) {
+      setVipError(null);
+      onUnlockUnlimitedPro();
+      setStep('vip_activated');
     } else {
-      setActivationError('License key not recognized. Evaluators can test with PRO2026.');
+      setVipError('Invalid VIP key.');
     }
-  };
-
-  const handleCheckoutSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!billingEmail.trim() || !billingEmail.includes('@')) {
-      setActivationError('Please enter a valid billing email to continue.');
-      return;
-    }
-    activateUnlimited('checkout');
-  };
-
-  const handleApplyDemoKey = () => {
-    setLicenseKey('PRO2026');
-    setActivationError(null);
-    activateUnlimited('license');
   };
 
   return (
@@ -139,11 +177,13 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
             <h3 id="pro-modal-title" className="text-xl font-bold glass-text">
               {step === 'overview'
                 ? 'White-Label Your Client Invoices'
-                : step === 'checkout'
-                  ? 'Upgrade & Activate Pro'
-                  : activationSource === 'trial'
-                    ? 'Early-Bird Pro Preview Unlocked'
-                    : 'ClearLedger Pro Activated'}
+                : step === 'waitlist'
+                  ? 'Get Early-Bird Pro Access (50% Off — $4.50/mo)'
+                  : step === 'waitlist_confirmed'
+                    ? 'Priority Pro List Confirmed'
+                    : step === 'vip_activated'
+                      ? 'Owner VIP Access Unlocked'
+                      : 'Early-Bird Pro Preview Unlocked'}
             </h3>
           </div>
           <button
@@ -218,7 +258,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setStep('checkout')}
+                  onClick={() => setStep('waitlist')}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-[#D97706] hover:bg-[#B45309] text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer shadow-[0_8px_22px_rgba(217,119,6,0.28)]"
                 >
                   <span>Upgrade to Pro — $9/mo →</span>
@@ -295,17 +335,59 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               >
                 Continue with Free Plan
               </button>
+
+              {!(isProEnabled && proMode === 'unlimited') && (
+                <div className="pt-2 border-t border-white/[0.08] text-center space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowVipInput((prev) => !prev);
+                      setVipError(null);
+                    }}
+                    className="text-[11px] text-slate-400/75 hover:text-amber-300 transition-colors cursor-pointer"
+                  >
+                    Have a VIP key?
+                  </button>
+
+                  {showVipInput && (
+                    <form onSubmit={handleVipSubmit} className="space-y-2 text-left">
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          aria-label="VIP key"
+                          value={vipKey}
+                          onChange={(e) => {
+                            setVipKey(e.target.value);
+                            if (vipError) setVipError(null);
+                          }}
+                          placeholder="Enter VIP key"
+                          className="silk-glass-input flex-1 px-3 py-1.5 rounded-lg text-xs font-mono tracking-wider"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Unlock
+                        </button>
+                      </div>
+                      {vipError && (
+                        <p className="text-[11px] text-amber-300">{vipError}</p>
+                      )}
+                    </form>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}
 
-        {step === 'checkout' && (
+        {step === 'waitlist' && (
           <div className="space-y-4">
             <button
               type="button"
               onClick={() => {
                 setStep('overview');
-                setActivationError(null);
+                setWaitlistError(null);
               }}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
@@ -313,135 +395,143 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
               <span>Back to Pro benefits</span>
             </button>
 
-            <div className="p-3.5 rounded-xl bg-black/45 border border-[#E5B85B]/35 flex items-center justify-between gap-3">
+            <div className="p-4 rounded-xl bg-black/45 border border-[#E5B85B]/40 flex items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-white">ClearLedger Pro Plan</div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5EE6AF] uppercase tracking-wider">
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  <span>50% Off Launch Offer</span>
+                </div>
+                <div className="text-sm font-semibold text-white mt-0.5">
+                  Early-Bird Pro Access
+                </div>
                 <div className="text-[11px] text-slate-300/80">
                   Unlimited white-label PDFs · Custom logo · Cancel anytime
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="text-lg font-semibold silk-gold-text tabular-nums">$9</div>
-                <div className="text-[10px] text-slate-400">/month</div>
+                <div className="text-[11px] text-slate-400 line-through tabular-nums">$9/mo</div>
+                <div className="text-lg font-semibold silk-gold-text tabular-nums">$4.50</div>
+                <div className="text-[10px] text-slate-300/80">/month</div>
               </div>
             </div>
 
-            {activationError && (
+            {waitlistError && (
               <div className="px-3.5 py-2.5 rounded-xl bg-amber-950/60 border border-amber-400/45 text-xs text-amber-100">
-                {activationError}
+                {waitlistError}
               </div>
             )}
 
-            {/* License Key Activation */}
             <form
-              onSubmit={handleLicenseSubmit}
-              className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.12] space-y-3"
+              onSubmit={handleWaitlistSubmit}
+              className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.12] space-y-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="pro-license-key"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-[#E5B85B]" aria-hidden="true" />
-                  <span>Activate with License Key</span>
-                </label>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  id="pro-license-key"
-                  type="text"
-                  value={licenseKey}
-                  onChange={(e) => {
-                    setLicenseKey(e.target.value);
-                    if (activationError) setActivationError(null);
-                  }}
-                  placeholder="Enter key (e.g. PRO2026)"
-                  className="silk-glass-input flex-1 px-3 py-2 rounded-lg text-xs font-mono uppercase tracking-wider"
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-2 bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Activate
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                <span>Evaluating ClearLedger Pro?</span>
-                <button
-                  type="button"
-                  onClick={handleApplyDemoKey}
-                  className="text-amber-300/90 hover:text-amber-200 underline underline-offset-2 font-mono cursor-pointer"
-                >
-                  Test with Demo Key: PRO2026
-                </button>
-              </div>
-            </form>
-
-            <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-slate-500">
-              <div className="h-px flex-1 bg-white/10" />
-              <span>or</span>
-              <div className="h-px flex-1 bg-white/10" />
-            </div>
-
-            {/* Direct $9/mo Checkout */}
-            <form
-              onSubmit={handleCheckoutSubmit}
-              className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.12] space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-                  <Lock className="w-3.5 h-3.5 text-[#5EE6AF]" aria-hidden="true" />
-                  <span>Monthly Checkout ($9/mo)</span>
-                </span>
-                <span className="text-[10px] text-slate-400">Unlimited Pro PDFs</span>
-              </div>
-
               <div>
-                <label htmlFor="pro-billing-email" className="block text-[11px] text-slate-300 mb-1">
-                  Receipt &amp; License Email
+                <label
+                  htmlFor="priority-pro-email"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A] mb-2"
+                >
+                  <Mail className="w-3.5 h-3.5 text-[#E5B85B]" aria-hidden="true" />
+                  <span>Priority Pro Checkout Invite</span>
                 </label>
                 <input
-                  id="pro-billing-email"
+                  id="priority-pro-email"
                   type="email"
-                  value={billingEmail}
+                  value={waitlistEmail}
                   onChange={(e) => {
-                    setBillingEmail(e.target.value);
-                    if (activationError) setActivationError(null);
+                    setWaitlistEmail(e.target.value);
+                    if (waitlistError) setWaitlistError(null);
                   }}
-                  placeholder="you@studio.co"
-                  className="silk-glass-input w-full px-3 py-2 rounded-lg text-xs"
+                  placeholder="Enter your email to get your Pro checkout link..."
+                  className="silk-glass-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#D97706] to-[#B45309] hover:from-[#F59E0B] hover:to-[#D97706] text-white text-xs font-semibold rounded-xl transition-all cursor-pointer shadow-[0_8px_22px_rgba(217,119,6,0.28)]"
+                disabled={isSubmittingWaitlist}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#D97706] to-[#B45309] hover:from-[#F59E0B] hover:to-[#D97706] disabled:opacity-70 text-white text-sm font-semibold rounded-xl transition-all cursor-pointer shadow-[0_8px_22px_rgba(217,119,6,0.28)]"
               >
-                <span>Complete $9/mo Checkout</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                {isSubmittingWaitlist ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Sending...</span>
+                  </>
+                ) : (
+                  <span>Join Priority Pro List →</span>
+                )}
               </button>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed text-center">
+                Lock in 50% off ($4.50/mo) for life. No charge today.
+              </p>
             </form>
           </div>
         )}
 
-        {step === 'activated' && (
+        {step === 'waitlist_confirmed' && (
           <div className="space-y-5">
             <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-400/40 flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
               <div className="space-y-1">
                 <div className="text-sm font-semibold text-white">
-                  {activationSource === 'trial'
-                    ? `Free Trial: ${remainingTrialPdfs} of ${MAX_FREE_PRO_PDFS} Pro PDFs left`
-                    : activationSource === 'license'
-                      ? 'License Key PRO2026 Verified'
-                      : 'ClearLedger Pro Unlocked'}
+                  You&apos;re on the list! We&apos;ll send your private Pro checkout link shortly.
                 </div>
                 <p className="text-xs text-emerald-100/80 leading-relaxed">
-                  {activationSource === 'trial'
-                    ? 'Your Early-Bird Pro Preview is unlocked. Customize your logo, accent color, and export up to 2 watermark-free Pro PDFs.'
-                    : 'Unlimited custom brand logos, studio accent palettes, and watermark-free PDF exports are now enabled in Invoice Studio.'}
+                  Reserved for <span className="font-mono text-white">{waitlistEmail.trim()}</span> at the Early-Bird 50% off rate ($4.50/mo).
+                </p>
+              </div>
+            </div>
+
+            <ProMembershipGlassCard freelancerName={freelancerName} />
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold rounded-xl transition-all cursor-pointer"
+            >
+              <span>Return to ClearLedger</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {step === 'trial_activated' && (
+          <div className="space-y-5">
+            <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-400/40 flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-white">
+                  Free Trial: {remainingTrialPdfs} of {MAX_FREE_PRO_PDFS} Pro PDFs left
+                </div>
+                <p className="text-xs text-emerald-100/80 leading-relaxed">
+                  Your Early-Bird Pro Preview is unlocked. Customize your logo, accent color, and export up to 2 watermark-free Pro PDFs.
+                </p>
+              </div>
+            </div>
+
+            <ProMembershipGlassCard freelancerName={freelancerName} />
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold rounded-xl transition-all cursor-pointer"
+            >
+              <span>Customize My Invoice Now</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {step === 'vip_activated' && (
+          <div className="space-y-5">
+            <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-400/40 flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-white">
+                  All Pro Features Unlocked
+                </div>
+                <p className="text-xs text-emerald-100/80 leading-relaxed">
+                  Unlimited custom logo upload, brand accent palettes, and watermark-free A4 PDF exports are active and saved for this browser.
                 </p>
               </div>
             </div>
@@ -462,5 +552,6 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
     </div>
   );
 };
+
 
 

@@ -24,6 +24,7 @@ type WorkspaceTab = 'calculator' | 'invoice';
 
 const STORAGE_KEY = 'clearledger_workspace_v2';
 const PRO_DOWNLOADS_KEY = 'proDownloadsUsed';
+const OWNER_PRO_KEY = 'clearledger_owner_vip';
 const QUICK_FILL_EXAMPLE =
   'Brand Identity & Webflow Site for Studio Nova, $14,500 in New York';
 
@@ -91,9 +92,16 @@ export default function App() {
   const [invoiceSyncNotice, setInvoiceSyncNotice] = useState<string | null>(null);
   const [invoiceEditedManually, setInvoiceEditedManually] = useState(false);
 
-  // Hydrate saved draft from localStorage on mount
+  // Hydrate saved draft from localStorage & check ?owner=true URL flag on mount
   useEffect(() => {
     try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const isOwnerUrl = searchParams.get('owner') === 'true';
+      if (isOwnerUrl) {
+        window.localStorage.setItem(OWNER_PRO_KEY, 'true');
+      }
+      const isOwnerVip = isOwnerUrl || window.localStorage.getItem(OWNER_PRO_KEY) === 'true';
+
       const storedDownloads = window.localStorage.getItem(PRO_DOWNLOADS_KEY);
       const parsedDownloads =
         storedDownloads !== null && Number.isFinite(parseInt(storedDownloads, 10))
@@ -105,30 +113,42 @@ export default function App() {
       setProDownloadsUsed(parsedDownloads);
 
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (
-        typeof parsed.annualGross === 'number' &&
-        Number.isFinite(parsed.annualGross) &&
-        parsed.annualGross > 0
-      ) {
-        setAnnualGross(parsed.annualGross);
+      const parsed = raw ? JSON.parse(raw) : null;
+
+      if (parsed) {
+        if (
+          typeof parsed.annualGross === 'number' &&
+          Number.isFinite(parsed.annualGross) &&
+          parsed.annualGross > 0
+        ) {
+          setAnnualGross(parsed.annualGross);
+        }
+        if (
+          typeof parsed.annualExpenses === 'number' &&
+          Number.isFinite(parsed.annualExpenses) &&
+          parsed.annualExpenses >= 0
+        ) {
+          setAnnualExpenses(parsed.annualExpenses);
+        }
+        if (typeof parsed.stateCode === 'string') setStateCode(parsed.stateCode);
+        if (parsed.filingStatus === 'single' || parsed.filingStatus === 'married_jointly') {
+          setFilingStatus(parsed.filingStatus);
+        }
+        if (parsed.invoice && Array.isArray(parsed.invoice.items)) {
+          setInvoice(parsed.invoice);
+        }
       }
-      if (
-        typeof parsed.annualExpenses === 'number' &&
-        Number.isFinite(parsed.annualExpenses) &&
-        parsed.annualExpenses >= 0
-      ) {
-        setAnnualExpenses(parsed.annualExpenses);
-      }
-      if (typeof parsed.stateCode === 'string') setStateCode(parsed.stateCode);
-      if (parsed.filingStatus === 'single' || parsed.filingStatus === 'married_jointly') {
-        setFilingStatus(parsed.filingStatus);
-      }
-      if (parsed.invoice && Array.isArray(parsed.invoice.items)) {
-        setInvoice(parsed.invoice);
-      }
-      if (parsed.proState && typeof parsed.proState.enabled === 'boolean') {
+
+      if (isOwnerVip) {
+        setProState((prev) => ({
+          ...prev,
+          ...(parsed?.proState && typeof parsed.proState === 'object' ? parsed.proState : {}),
+          enabled: true,
+          mode: 'unlimited',
+          showLogoPlaceholder: true,
+          removeWatermark: true,
+        }));
+      } else if (parsed?.proState && typeof parsed.proState.enabled === 'boolean') {
         const mode: 'trial' | 'unlimited' =
           parsed.proState.mode === 'unlimited' ? 'unlimited' : 'trial';
         const shouldLockTrial = mode === 'trial' && parsedDownloads >= MAX_FREE_PRO_PDFS;
@@ -281,6 +301,11 @@ export default function App() {
   };
 
   const handleUnlockUnlimitedPro = () => {
+    try {
+      window.localStorage.setItem(OWNER_PRO_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
     setProState((prev) => ({
       ...prev,
       enabled: true,
@@ -312,6 +337,7 @@ export default function App() {
     });
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(OWNER_PRO_KEY);
       window.localStorage.setItem(PRO_DOWNLOADS_KEY, '0');
     } catch {
       // Ignore
