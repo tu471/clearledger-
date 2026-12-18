@@ -4,14 +4,18 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  CreditCard,
   Crown,
   Download,
+  ExternalLink,
   FileText,
   Loader2,
+  Mail,
   Plus,
   RefreshCw,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   addDaysToIsoDate,
@@ -26,6 +30,67 @@ import {
 } from '../types/invoice';
 import { formatUSD } from '../utils/taxEngine';
 import { downloadInvoicePdf } from '../utils/pdfExport';
+
+function detectPaymentProvider(rawLink: string): {
+  provider: string;
+  href: string | null;
+  displayValue: string;
+} {
+  const trimmed = rawLink.trim();
+  const lower = trimmed.toLowerCase();
+
+  let provider = 'Instant Online Payment';
+  if (lower.includes('stripe')) provider = 'Stripe Checkout';
+  else if (lower.includes('paypal')) provider = 'PayPal';
+  else if (lower.includes('venmo')) provider = 'Venmo';
+  else if (lower.includes('zelle')) provider = 'Zelle';
+  else if (lower.includes('wise')) provider = 'Wise';
+  else if (lower.includes('square')) provider = 'Square';
+
+  let href: string | null = null;
+  if (/^https?:\/\//i.test(trimmed)) {
+    href = trimmed;
+  } else if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/.*)?$/i.test(trimmed) && !trimmed.includes('@')) {
+    href = `https://${trimmed}`;
+  } else if (lower.startsWith('venmo.com/') || lower.startsWith('paypal.me/')) {
+    href = `https://${trimmed}`;
+  }
+
+  return {
+    provider,
+    href,
+    displayValue: trimmed,
+  };
+}
+
+async function copyTextSafe(text: string): Promise<void> {
+  let copied = false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch {
+      // Best-effort clipboard write inside sandboxed preview
+    }
+  }
+}
 
 interface UsDateInputProps {
   id: string;
@@ -150,6 +215,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [pdfToast, setPdfToast] = useState<string | null>(null);
+  const [isFollowUpOpen, setIsFollowUpOpen] = useState(false);
+  const [lateFeeRate, setLateFeeRate] = useState<'5pct' | '10pct' | '50flat'>('5pct');
+  const [copiedTemplateKey, setCopiedTemplateKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const remainingTrialPdfs = Math.max(0, MAX_FREE_PRO_PDFS - proDownloadsUsed);
@@ -277,6 +345,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   };
 
   const handleCopyPaymentEmail = async () => {
+    const cleanLink = (invoice.paymentLink || '').trim();
     const lines = [
       `Subject: Invoice ${invoice.invoiceNumber} from ${invoice.freelancerName} (${formatUSD(subtotal, true)})`,
       '',
@@ -292,6 +361,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       '',
       `Total Amount Due: ${formatUSD(subtotal, true)}`,
       `Due Date: ${formatReadableDate(invoice.dueDate)}`,
+      cleanLink ? `Pay Online Now: ${cleanLink}` : '',
       '',
       invoice.notes ? `Payment Details: ${invoice.notes}` : '',
       '',
@@ -302,37 +372,114 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
       .join('\n');
 
-    let copied = false;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      try {
-        await navigator.clipboard.writeText(lines);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-
-    if (!copied) {
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = lines;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.left = '-9999px';
-        textarea.style.top = '0';
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch {
-        // Best-effort clipboard write inside sandboxed preview
-      }
-    }
+    await copyTextSafe(lines);
 
     setCopiedEmail(true);
     window.setTimeout(() => setCopiedEmail(false), 2000);
   };
+
+  const lateFeeAmount = useMemo(() => {
+    if (lateFeeRate === '10pct') return Math.round(subtotal * 0.1 * 100) / 100;
+    if (lateFeeRate === '50flat') return subtotal > 0 ? 50 : 0;
+    return Math.round(subtotal * 0.05 * 100) / 100;
+  }, [lateFeeRate, subtotal]);
+
+  const followUpTemplates = useMemo(() => {
+    const client = invoice.clientName || 'Client';
+    const invNum = invoice.invoiceNumber || 'INV-2026-001';
+    const dueStr = formatReadableDate(invoice.dueDate);
+    const totalStr = formatUSD(subtotal, true);
+    const lateFeeStr = formatUSD(lateFeeAmount, true);
+    const updatedTotalStr = formatUSD(subtotal + lateFeeAmount, true);
+    const senderName = invoice.freelancerName || 'Alex Rivera Design LLC';
+    const senderEmail = invoice.freelancerEmail || '';
+    const linkLine = invoice.paymentLink?.trim()
+      ? `\nDirect Payment Link: ${invoice.paymentLink.trim()}\n`
+      : '';
+    const feeLabel =
+      lateFeeRate === '10pct'
+        ? '10% late fee'
+        : lateFeeRate === '50flat'
+          ? '$50 late fee'
+          : '5% late fee';
+
+    return [
+      {
+        key: 'friendly',
+        badge: 'Stage 1 · Due Today',
+        title: 'Friendly Reminder (Due Today)',
+        accentClass: 'text-[#5EE6AF] border-emerald-400/40 bg-emerald-500/10',
+        body: [
+          `Subject: Friendly Reminder: Invoice ${invNum} due today (${totalStr})`,
+          '',
+          `Hi ${client} Team,`,
+          '',
+          `Hope your week is going great! Just sending a quick reminder that invoice ${invNum} for ${totalStr} is due today (${dueStr}).`,
+          linkLine ? linkLine.trim() : null,
+          `Please let me know if you need another copy of the PDF or W-9 for your records.`,
+          '',
+          'Best regards,',
+          senderName,
+          senderEmail,
+        ]
+          .filter((l): l is string => l !== null)
+          .join('\n'),
+      },
+      {
+        key: 'firm',
+        badge: 'Stage 2 · 7 Days Overdue',
+        title: 'Firm Follow-Up (7 Days Overdue)',
+        accentClass: 'text-[#FDE047] border-amber-400/45 bg-amber-500/10',
+        body: [
+          `Subject: Past Due (7 Days): Invoice ${invNum} — ${totalStr}`,
+          '',
+          `Hi ${client} Accounts Payable,`,
+          '',
+          `I am following up regarding invoice ${invNum} for ${totalStr}, which had a due date of ${dueStr} and is now 7 days past due.`,
+          linkLine ? linkLine.trim() : null,
+          `Could you please confirm when payment will be released so I can update my ledger? Thank you for your prompt attention.`,
+          '',
+          'Sincerely,',
+          senderName,
+          senderEmail,
+        ]
+          .filter((l): l is string => l !== null)
+          .join('\n'),
+      },
+      {
+        key: 'final',
+        badge: 'Stage 3 · 15+ Days Overdue',
+        title: 'Final Notice with Late Fee (15+ Days Overdue)',
+        accentClass: 'text-rose-300 border-rose-400/45 bg-rose-500/10',
+        body: [
+          `Subject: FINAL NOTICE: Invoice ${invNum} Overdue — Late Fee Applied (${updatedTotalStr})`,
+          '',
+          `Hi ${client} Team,`,
+          '',
+          `Invoice ${invNum} (originally ${totalStr}, due ${dueStr}) is now more than 15 days past due. Per standard contractor payment terms, a ${feeLabel} (${lateFeeStr}) now applies, bringing the updated balance due to ${updatedTotalStr}.`,
+          linkLine ? linkLine.trim() : null,
+          `Please settle the updated balance within 3 business days to avoid account escalation or project pause.`,
+          '',
+          'Regards,',
+          senderName,
+          senderEmail,
+        ]
+          .filter((l): l is string => l !== null)
+          .join('\n'),
+      },
+    ];
+  }, [invoice, lateFeeAmount, lateFeeRate, subtotal]);
+
+  const handleCopyFollowUpTemplate = async (key: string, body: string) => {
+    await copyTextSafe(body);
+    setCopiedTemplateKey(key);
+    window.setTimeout(() => setCopiedTemplateKey(null), 2000);
+  };
+
+  const paymentLinkInfo = useMemo(
+    () => detectPaymentProvider(invoice.paymentLink || ''),
+    [invoice.paymentLink]
+  );
 
   const activeAccent = proState.enabled ? proState.accentColor : '#065F46';
   const showWatermark = !(proState.enabled && proState.removeWatermark);
@@ -650,18 +797,45 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           </div>
         </div>
 
-        {/* Payment Notes */}
-        <div className="space-y-2 pt-4 border-t border-white/[0.1]">
-          <label htmlFor="invoice-notes" className="block text-xs font-medium glass-text-muted">
-            Payment Instructions &amp; Notes
-          </label>
-          <textarea
-            id="invoice-notes"
-            rows={2}
-            value={invoice.notes}
-            onChange={(e) => updateField('notes', e.target.value)}
-            className="silk-glass-input w-full px-3 py-2 rounded-lg text-xs resize-none"
-          />
+        {/* Direct Payment Link & Payment Notes */}
+        <div className="space-y-4 pt-4 border-t border-white/[0.1]">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="direct-payment-link"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#FDE68A]"
+              >
+                <CreditCard className="w-3.5 h-3.5 text-[#E5B85B]" aria-hidden="true" />
+                <span>Direct Payment Link (Stripe / PayPal / Zelle / Venmo)</span>
+              </label>
+              {invoice.paymentLink?.trim() && (
+                <span className="text-[11px] font-medium text-[#5EE6AF]">
+                  {paymentLinkInfo.provider}
+                </span>
+              )}
+            </div>
+            <input
+              id="direct-payment-link"
+              type="text"
+              value={invoice.paymentLink || ''}
+              onChange={(e) => updateField('paymentLink', e.target.value)}
+              placeholder="https://buy.stripe.com/... or paypal.me/you or Zelle: email"
+              className="silk-glass-input w-full px-3 py-2 rounded-lg text-xs sm:text-sm"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="invoice-notes" className="block text-xs font-medium glass-text-muted">
+              Payment Instructions &amp; Notes
+            </label>
+            <textarea
+              id="invoice-notes"
+              rows={2}
+              value={invoice.notes}
+              onChange={(e) => updateField('notes', e.target.value)}
+              className="silk-glass-input w-full px-3 py-2 rounded-lg text-xs resize-none"
+            />
+          </div>
         </div>
 
         {/* Pro Customization Toggle */}
@@ -834,11 +1008,20 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsFollowUpOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#FDE68A] bg-amber-500/[0.12] hover:bg-amber-500/[0.2] border border-amber-400/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#E5B85B]" aria-hidden="true" />
+              <span>Polite Payment Follow-Up Generator</span>
+            </button>
+
             <button
               type="button"
               onClick={handleCopyPaymentEmail}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-100 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.16] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-100 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.16] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedEmail ? (
                 <>
@@ -1048,8 +1231,49 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               </div>
             </div>
 
-            {/* Footer Notes & Subtle Watermark */}
+            {/* Direct Pay Online Box + Footer Notes & Subtle Watermark */}
             <div className="pt-8 mt-8 border-t border-[#E2E8F0] space-y-4">
+              {paymentLinkInfo.displayValue && (
+                <div
+                  className="p-4 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    borderColor: `${activeAccent}40`,
+                  }}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div
+                      className="text-[11px] font-bold uppercase tracking-wider"
+                      style={{ color: activeAccent }}
+                    >
+                      Pay Online Now · {paymentLinkInfo.provider}
+                    </div>
+                    <div className="text-xs font-mono text-[#334155] break-all">
+                      {paymentLinkInfo.displayValue}
+                    </div>
+                  </div>
+                  {paymentLinkInfo.href ? (
+                    <a
+                      href={paymentLinkInfo.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-xs font-semibold text-[#FFFFFF] whitespace-nowrap shrink-0 no-underline"
+                      style={{ backgroundColor: activeAccent }}
+                    >
+                      <span>Pay Online Now</span>
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span
+                      className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-md text-xs font-semibold text-[#FFFFFF] whitespace-nowrap shrink-0"
+                      style={{ backgroundColor: activeAccent }}
+                    >
+                      Instant Transfer Ready
+                    </span>
+                  )}
+                </div>
+              )}
+
               {invoice.notes && (
                 <div className="space-y-1">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
@@ -1071,6 +1295,149 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Polite Payment Follow-Up & Late-Fee Chaser Modal */}
+      {isFollowUpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="followup-modal-title"
+        >
+          <div className="silk-glass-card rounded-2xl max-w-2xl w-full p-6 sm:p-7 space-y-5 max-h-[90vh] overflow-y-auto relative">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-[1px] left-12 w-32 h-[2px] rim-glint-top"
+            />
+
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FBBF24]">
+                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>LATE-FEE CHASER &amp; CLIENT FOLLOW-UP</span>
+                </div>
+                <h3 id="followup-modal-title" className="text-xl font-bold glass-text">
+                  Polite Payment Follow-Up Generator
+                </h3>
+                <p className="text-xs glass-text-muted">
+                  Tailored for <span className="text-white font-medium">{invoice.clientName}</span> ·{' '}
+                  <span className="font-mono text-white">{invoice.invoiceNumber}</span> ·{' '}
+                  <span className="font-mono text-[#5EE6AF]">{formatUSD(subtotal, true)}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFollowUpOpen(false)}
+                aria-label="Close Payment Follow-Up Generator"
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Late Fee Selector for Final Notice */}
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-black/45 border border-[#E5B85B]/30">
+              <div className="text-xs">
+                <span className="font-semibold text-[#FDE68A]">Stage 3 Late Fee Policy:</span>{' '}
+                <span className="text-slate-300">
+                  +{formatUSD(lateFeeAmount, true)} ({formatUSD(subtotal + lateFeeAmount, true)} total)
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] border border-white/[0.1]">
+                {[
+                  { id: '5pct' as const, label: '5%' },
+                  { id: '10pct' as const, label: '10%' },
+                  { id: '50flat' as const, label: '$50 Flat' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      if (!proState.enabled && opt.id !== '5pct') {
+                        setIsFollowUpOpen(false);
+                        onOpenProModal();
+                        return;
+                      }
+                      setLateFeeRate(opt.id);
+                    }}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                      lateFeeRate === opt.id
+                        ? 'bg-[#D97706] text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                    {!proState.enabled && opt.id !== '5pct' ? ' (Pro)' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 3 Tailored Email Templates */}
+            <div className="space-y-4">
+              {followUpTemplates.map((tpl) => (
+                <div
+                  key={tpl.key}
+                  className="p-4 rounded-xl bg-black/40 border border-white/[0.12] space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded border ${tpl.accentClass}`}
+                      >
+                        {tpl.badge}
+                      </span>
+                      <h4 className="text-sm font-semibold text-white">{tpl.title}</h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyFollowUpTemplate(tpl.key, tpl.body)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-100 bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.18] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {copiedTemplateKey === tpl.key ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                          <span className="text-[#6EE7B7]">Copied ✓</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-[#E5B85B]" aria-hidden="true" />
+                          <span>Copy Template</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <pre className="p-3 rounded-lg bg-[#050809]/80 border border-white/[0.08] text-xs text-slate-200 font-sans whitespace-pre-wrap leading-relaxed">
+                    {tpl.body}
+                  </pre>
+                </div>
+              ))}
+            </div>
+
+            {!proState.enabled && (
+              <div className="p-3.5 rounded-xl bg-amber-500/[0.08] border border-amber-400/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="inline-flex items-center gap-2 text-xs text-[#FDE68A]">
+                  <Crown className="w-4 h-4 text-[#E5B85B] shrink-0" aria-hidden="true" />
+                  <span>
+                    Upgrade to ClearLedger Pro ($9/mo) for custom late-fee rules, unlimited deductions &amp; watermark-free PDFs.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFollowUpOpen(false);
+                    onOpenProModal();
+                  }}
+                  className="px-3.5 py-2 bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Upgrade to Pro →
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

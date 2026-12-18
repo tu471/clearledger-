@@ -18,6 +18,13 @@ export interface ProCustomizationState {
   removeWatermark: boolean;
 }
 
+export interface DeductionItem {
+  id: string;
+  name: string;
+  amount: number;
+  category: string;
+}
+
 export interface InvoiceData {
   freelancerName: string;
   freelancerEmail: string;
@@ -29,6 +36,7 @@ export interface InvoiceData {
   issueDate: string;
   paymentTerms: PaymentTerms;
   dueDate: string;
+  paymentLink: string;
   notes: string;
   items: InvoiceLineItem[];
 }
@@ -132,6 +140,7 @@ export function getDefaultInvoiceData(): InvoiceData {
     issueDate,
     paymentTerms: 'net15',
     dueDate: addDaysToIsoDate(issueDate, 15),
+    paymentLink: '',
     notes:
       'Payment via ACH or Wire preferred. Please include invoice number INV-2026-001 in the payment memo. W-9 on file.',
     items: [

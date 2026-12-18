@@ -4,11 +4,13 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  CreditCard,
   Crown,
   Image as ImageIcon,
   Loader2,
   Mail,
   Palette,
+  Receipt,
   Shield,
   Sparkles,
   X,
@@ -211,6 +213,30 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
             </p>
 
             <div className="bg-white/[0.03] border border-white/[0.1] rounded-xl p-4 space-y-3 backdrop-blur-md">
+              <div className="flex items-start gap-3">
+                <Receipt className="w-4 h-4 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <div className="text-sm font-semibold glass-text">
+                    Unlimited Tax Write-Offs &amp; Schedule C Export
+                  </div>
+                  <div className="text-xs glass-text-muted">
+                    Log unlimited plain-English deductions with live 2026 IRS tax savings &amp; 1-click Schedule C PDF/CSV reports.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <CreditCard className="w-4 h-4 text-[#5EE6AF] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <div className="text-sm font-semibold glass-text">
+                    1-Click Payment Link &amp; Late-Fee Chaser
+                  </div>
+                  <div className="text-xs glass-text-muted">
+                    Embed Stripe/PayPal/Zelle/Venmo payment boxes &amp; generate custom overdue client follow-up emails.
+                  </div>
+                </div>
+              </div>
+
               <div className="flex items-start gap-3">
                 <ImageIcon className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" aria-hidden="true" />
                 <div>

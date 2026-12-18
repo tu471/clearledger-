@@ -14,6 +14,7 @@ import { ProUpgradeModal } from './components/ProUpgradeModal';
 import { FilingStatus } from './utils/taxEngine';
 import { parseSmartFillInput } from './utils/smartFillParser';
 import {
+  DeductionItem,
   getDefaultInvoiceData,
   InvoiceData,
   MAX_FREE_PRO_PDFS,
@@ -64,7 +65,7 @@ const ClearLedgerDiamondEmblem: React.FC = () => (
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('calculator');
   const [annualGross, setAnnualGross] = useState<number>(85000);
-  const [annualExpenses, setAnnualExpenses] = useState<number>(8500);
+  const [deductions, setDeductions] = useState<DeductionItem[]>([]);
   const [stateCode, setStateCode] = useState<string>('CA');
   const [filingStatus, setFilingStatus] = useState<FilingStatus>('single');
   const [invoice, setInvoice] = useState<InvoiceData>(() => getDefaultInvoiceData());
@@ -123,19 +124,39 @@ export default function App() {
         ) {
           setAnnualGross(parsed.annualGross);
         }
-        if (
+        if (Array.isArray(parsed.deductions)) {
+          const validDeductions = parsed.deductions.filter(
+            (d: unknown): d is DeductionItem =>
+              Boolean(d) &&
+              typeof (d as DeductionItem).id === 'string' &&
+              typeof (d as DeductionItem).name === 'string' &&
+              typeof (d as DeductionItem).amount === 'number' &&
+              (d as DeductionItem).amount > 0
+          );
+          setDeductions(validDeductions);
+        } else if (
           typeof parsed.annualExpenses === 'number' &&
           Number.isFinite(parsed.annualExpenses) &&
-          parsed.annualExpenses >= 0
+          parsed.annualExpenses > 0
         ) {
-          setAnnualExpenses(parsed.annualExpenses);
+          setDeductions([
+            {
+              id: 'migrated-writeoff-1',
+              name: 'Business Write-Offs',
+              amount: Math.round(parsed.annualExpenses),
+              category: 'Schedule C Business Expense',
+            },
+          ]);
         }
         if (typeof parsed.stateCode === 'string') setStateCode(parsed.stateCode);
         if (parsed.filingStatus === 'single' || parsed.filingStatus === 'married_jointly') {
           setFilingStatus(parsed.filingStatus);
         }
         if (parsed.invoice && Array.isArray(parsed.invoice.items)) {
-          setInvoice(parsed.invoice);
+          setInvoice({
+            ...getDefaultInvoiceData(),
+            ...parsed.invoice,
+          });
         }
       }
 
@@ -167,12 +188,14 @@ export default function App() {
   // Persist user edits locally
   useEffect(() => {
     try {
+      const totalDeductions = deductions.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
       window.localStorage.setItem(PRO_DOWNLOADS_KEY, String(proDownloadsUsed));
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
           annualGross,
-          annualExpenses,
+          annualExpenses: totalDeductions,
+          deductions,
           stateCode,
           filingStatus,
           invoice,
@@ -182,7 +205,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [annualGross, annualExpenses, stateCode, filingStatus, invoice, proState, proDownloadsUsed]);
+  }, [annualGross, deductions, stateCode, filingStatus, invoice, proState, proDownloadsUsed]);
 
   const handleSmartAutoFill = (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,6 +307,47 @@ export default function App() {
     return false;
   };
 
+  const handleAddDeductions = (
+    incoming: Array<{ name: string; amount: number; category: string }>
+  ): { added: number; blockedByFreeLimit: boolean } => {
+    if (incoming.length === 0) return { added: 0, blockedByFreeLimit: false };
+
+    if (!proState.enabled) {
+      const remainingSlots = Math.max(0, 1 - deductions.length);
+      if (remainingSlots === 0) {
+        return { added: 0, blockedByFreeLimit: true };
+      }
+      const allowed = incoming.slice(0, remainingSlots).map((item, idx) => ({
+        id: `ded-${Date.now()}-${idx}`,
+        name: item.name,
+        amount: item.amount,
+        category: item.category,
+      }));
+      setDeductions((prev) => [...prev, ...allowed]);
+      return {
+        added: allowed.length,
+        blockedByFreeLimit: incoming.length > remainingSlots,
+      };
+    }
+
+    const addedItems: DeductionItem[] = incoming.map((item, idx) => ({
+      id: `ded-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name,
+      amount: item.amount,
+      category: item.category,
+    }));
+    setDeductions((prev) => [...prev, ...addedItems]);
+    return { added: addedItems.length, blockedByFreeLimit: false };
+  };
+
+  const handleRemoveDeduction = (id: string) => {
+    setDeductions((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleClearDeductions = () => {
+    setDeductions([]);
+  };
+
   const handleUnlockTrialPro = (email: string) => {
     if (proDownloadsUsed >= MAX_FREE_PRO_PDFS) return;
     setInvoice((prev) => ({
@@ -297,7 +361,6 @@ export default function App() {
       showLogoPlaceholder: true,
       removeWatermark: true,
     }));
-    setActiveTab('invoice');
   };
 
   const handleUnlockUnlimitedPro = () => {
@@ -313,12 +376,11 @@ export default function App() {
       showLogoPlaceholder: true,
       removeWatermark: true,
     }));
-    setActiveTab('invoice');
   };
 
   const handleResetSampleData = () => {
     setAnnualGross(85000);
-    setAnnualExpenses(8500);
+    setDeductions([]);
     setStateCode('CA');
     setFilingStatus('single');
     setInvoice(getDefaultInvoiceData());
@@ -597,12 +659,16 @@ export default function App() {
             freelancerName={invoice.freelancerName}
             annualGross={annualGross}
             setAnnualGross={handleAnnualGrossChange}
-            annualExpenses={annualExpenses}
-            setAnnualExpenses={setAnnualExpenses}
+            deductions={deductions}
+            onAddDeductions={handleAddDeductions}
+            onRemoveDeduction={handleRemoveDeduction}
+            onClearDeductions={handleClearDeductions}
             stateCode={stateCode}
             setStateCode={setStateCode}
             filingStatus={filingStatus}
             setFilingStatus={setFilingStatus}
+            isProEnabled={proState.enabled}
+            onOpenProModal={() => setIsProModalOpen(true)}
             onCreateInvoiceForIncome={handleCreateInvoiceForIncome}
           />
         ) : (

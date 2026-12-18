@@ -1,4 +1,4 @@
-import { formatReadableDate, InvoiceData } from '../types/invoice';
+import { DeductionItem, formatReadableDate, InvoiceData } from '../types/invoice';
 import { formatUSD } from './taxEngine';
 
 const HTML2PDF_CDN_URL =
@@ -220,12 +220,18 @@ function buildFallbackInvoicePdfBlob(invoice: InvoiceData): Blob {
   addText(380, totalY - 22, 12, 'Total Due (USD):', true);
   addText(488, totalY - 22, 12, formatUSD(subtotal, true), true);
 
+  if (invoice.paymentLink && invoice.paymentLink.trim()) {
+    addLine(48, 162, 547, 162, 0.75);
+    addText(48, 146, 9, 'PAY ONLINE NOW', true);
+    addText(48, 132, 9.5, invoice.paymentLink.trim().slice(0, 92));
+  }
+
   if (invoice.notes) {
-    addLine(48, 125, 547, 125, 0.75);
-    addText(48, 108, 9, 'PAYMENT INSTRUCTIONS', true);
-    addText(48, 93, 9, invoice.notes.slice(0, 95));
+    addLine(48, 114, 547, 114, 0.75);
+    addText(48, 98, 9, 'PAYMENT INSTRUCTIONS', true);
+    addText(48, 84, 9, invoice.notes.slice(0, 95));
     if (invoice.notes.length > 95) {
-      addText(48, 80, 9, invoice.notes.slice(95, 190));
+      addText(48, 71, 9, invoice.notes.slice(95, 190));
     }
   }
 
@@ -314,3 +320,150 @@ export async function downloadInvoicePdf(
   triggerBlobDownload(fallbackBlob, filename);
   return filename;
 }
+
+export interface ScheduleCExportPayload {
+  freelancerName: string;
+  stateName: string;
+  annualGross: number;
+  netProfit: number;
+  totalDeductions: number;
+  estimatedTaxSavings: number;
+  deductions: DeductionItem[];
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function downloadScheduleCCsv(payload: ScheduleCExportPayload): string {
+  const filename = 'ClearLedger-2026-Schedule-C-Deductions.csv';
+  const rows: Array<Array<string | number>> = [
+    ['ClearLedger 2026 Schedule C Business Deduction Summary'],
+    ['Business / Freelancer', payload.freelancerName || 'Independent Contractor'],
+    ['Tax Year', '2026'],
+    ['US State', payload.stateName],
+    ['Gross Annual Income (USD)', payload.annualGross],
+    ['Total Business Deductions (USD)', payload.totalDeductions],
+    ['Net Schedule C Profit (USD)', payload.netProfit],
+    ['Estimated 2026 IRS + State Tax Saved (USD)', payload.estimatedTaxSavings],
+    [],
+    ['Item #', 'Expense Description', 'Schedule C Category', 'Deductible Amount (USD)'],
+    ...payload.deductions.map((item, idx) => [
+      idx + 1,
+      item.name,
+      item.category,
+      item.amount,
+    ]),
+    [],
+    ['', 'TOTAL SCHEDULE C DEDUCTIONS', '', payload.totalDeductions],
+  ];
+
+  const csvContent = rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  triggerBlobDownload(blob, filename);
+  return filename;
+}
+
+export function downloadScheduleCPdf(payload: ScheduleCExportPayload): string {
+  const filename = 'ClearLedger-2026-Schedule-C-Summary.pdf';
+  const commands: string[] = [];
+
+  const addText = (x: number, y: number, size: number, text: string, bold = false) => {
+    const font = bold ? 'F2' : 'F1';
+    commands.push(`BT /${font} ${size} Tf ${x} ${y} Td (${escapePdfText(text)}) Tj ET`);
+  };
+  const addLine = (x1: number, y1: number, x2: number, y2: number, width = 0.75) => {
+    commands.push(`${width} w 0.80 0.84 0.88 RG ${x1} ${y1} m ${x2} ${y2} l S`);
+  };
+
+  addText(48, 784, 18, '2026 IRS SCHEDULE C DEDUCTION SUMMARY', true);
+  addText(
+    48,
+    764,
+    10.5,
+    `${payload.freelancerName || 'Independent Contractor'}  |  ${payload.stateName}`
+  );
+  addLine(48, 748, 547, 748, 1);
+
+  addText(48, 724, 10, `Gross Freelance Income: ${formatUSD(payload.annualGross)}`);
+  addText(235, 724, 10, `Total Deductions: ${formatUSD(payload.totalDeductions)}`, true);
+  addText(415, 724, 10, `Net Profit: ${formatUSD(payload.netProfit)}`);
+  addText(
+    48,
+    704,
+    11,
+    `Estimated 2026 Tax Savings (SE + Federal + State): ${formatUSD(payload.estimatedTaxSavings)}`,
+    true
+  );
+
+  addLine(48, 686, 547, 686, 1.2);
+  addText(48, 668, 9.5, 'EXPENSE ITEM', true);
+  addText(265, 668, 9.5, 'SCHEDULE C CATEGORY', true);
+  addText(475, 668, 9.5, 'AMOUNT', true);
+  addLine(48, 660, 547, 660, 0.75);
+
+  let rowY = 640;
+  const maxItems = Math.min(payload.deductions.length, 18);
+  for (let i = 0; i < maxItems; i++) {
+    const item = payload.deductions[i];
+    addText(48, rowY, 9.5, item.name.slice(0, 34));
+    addText(265, rowY, 9.5, item.category.slice(0, 32));
+    addText(475, rowY, 9.5, formatUSD(item.amount), true);
+    addLine(48, rowY - 9, 547, rowY - 9, 0.5);
+    rowY -= 26;
+  }
+
+  if (payload.deductions.length > maxItems) {
+    addText(
+      48,
+      rowY,
+      9,
+      `+ ${payload.deductions.length - maxItems} additional itemized entries (see CSV export for full ledger)`
+    );
+    rowY -= 22;
+  }
+
+  const totalY = Math.max(120, rowY - 12);
+  addText(320, totalY, 11, 'Total Schedule C Write-Offs:', true);
+  addText(475, totalY, 11, formatUSD(payload.totalDeductions), true);
+
+  addLine(48, 86, 547, 86, 0.75);
+  addText(
+    48,
+    70,
+    8.5,
+    'Generated by ClearLedger Pro - Keep receipts on file for 2026 Schedule C IRS compliance.'
+  );
+
+  const streamContent = commands.join('\n');
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >> endobj',
+    `4 0 obj << /Length ${streamContent.length} >> stream\n${streamContent}\nendstream endobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+    '6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj',
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj + '\n';
+  }
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  const blob = new Blob([pdf], { type: 'application/pdf' });
+  triggerBlobDownload(blob, filename);
+  return filename;
+}
+
